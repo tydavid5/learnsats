@@ -657,6 +657,10 @@ function copyReceiveCode() {
   if (out) { out.innerHTML = out.innerHTML + '<p class="success">Copied: ' + code + '</p>'; }
 }
 function prepareSend() {
+  if (window.sendInFlight) {
+    document.getElementById("sendResult").innerHTML = '<p class="error">A demo send is already in progress. Wait for it to finish before starting another.</p>';
+    return;
+  }
   var amountEl = document.getElementById("sendAmount");
   var addressEl = document.getElementById("sendAddress");
   var out = document.getElementById("sendResult");
@@ -680,19 +684,26 @@ function prepareSend() {
   }
   window.pendingSend = { amount: amount, address: address };
   out.innerHTML = '<p>Please check the details below before you confirm.</p>';
-  confirmBox.innerHTML = '<div class="card"><h3>Confirm send</h3><div class="send-steps"><span class="send-step active" id="sendStep1">1. Invoice</span><span class="send-step" id="sendStep2">2. Route</span><span class="send-step" id="sendStep3">3. Confirm</span></div><p>To: <strong>' + address + '</strong></p><p>Amount: <strong>' + String(amount) + ' demo sats</strong></p><p>Fee: <strong>0 demo sats</strong></p><p>Total: <strong>' + String(amount) + ' demo sats</strong></p><p class="small">Demo only. This is not a real payment.</p><button class="btn full" type="button" onclick="confirmSend()">Confirm demo send</button><button class="btn secondary full" type="button" onclick="cancelSend()">Cancel</button></div>';
+  confirmBox.innerHTML = '<div class="card"><h3>Confirm send</h3><div class="send-steps"><span class="send-step active" id="sendStep1">1. Invoice</span><span class="send-step" id="sendStep2">2. Route</span><span class="send-step" id="sendStep3">3. Confirm</span></div><p>To: <strong>' + address + '</strong></p><p>Amount: <strong>' + String(amount) + ' demo sats</strong></p><p>Fee: <strong>0 demo sats</strong></p><p>Total: <strong>' + String(amount) + ' demo sats</strong></p><p class="small">Demo only. This is not a real payment.</p><button class="btn full" type="button" id="confirmSendBtn" onclick="confirmSend()">Confirm demo send</button><button class="btn secondary full" type="button" id="cancelSendBtn" onclick="cancelSend()">Cancel</button></div>';
 }
 function cancelSend() {
+  if (window.sendInFlight) { return; }
+  window.pendingSend = null;
   var confirmBox = document.getElementById("sendConfirm");
   if (confirmBox) { confirmBox.innerHTML = ""; }
 }
 function confirmSend() {
   var pending = window.pendingSend;
-  if (!pending) { return; }
+  if (!pending || window.sendInFlight) { return; }
   if (pending.amount > state.balance) {
     document.getElementById("sendResult").innerHTML = '<p class="error">You do not have enough demo sats now.</p>';
     return;
   }
+  window.sendInFlight = true;
+  var confirmBtn = document.getElementById("confirmSendBtn");
+  if (confirmBtn) { confirmBtn.disabled = true; }
+  var cancelBtn = document.getElementById("cancelSendBtn");
+  if (cancelBtn) { cancelBtn.disabled = true; }
   var s1 = document.getElementById("sendStep1");
   var s2 = document.getElementById("sendStep2");
   var s3 = document.getElementById("sendStep3");
@@ -705,6 +716,13 @@ function confirmSend() {
     document.getElementById("sendResult").innerHTML = '<p>Sending demo sats. Step 2 done: demo route found. Step 3: confirming.</p>';
     setTimeout(function() {
       if (s3) { s3.className = "send-step done"; }
+      if (pending.amount > state.balance) {
+        window.pendingSend = null;
+        window.sendInFlight = false;
+        document.getElementById("sendConfirm").innerHTML = "";
+        document.getElementById("sendResult").innerHTML = '<p class="error">You do not have enough demo sats now, so nothing was sent.</p>';
+        return;
+      }
       var oldBalance = state.balance;
       state.balance = state.balance - pending.amount;
       var ref = demoCode("demo-");
@@ -713,6 +731,7 @@ function confirmSend() {
       updateWallet(oldBalance);
       renderHistory();
       window.pendingSend = null;
+      window.sendInFlight = false;
       document.getElementById("sendConfirm").innerHTML = "";
       document.getElementById("sendResult").innerHTML = '<p class="success">Sent ' + String(pending.amount) + ' demo sats to ' + pending.address + '. Demo reference: ' + ref + '. This is not a real transaction.</p>';
       document.getElementById("sendAmount").value = "";
@@ -924,6 +943,7 @@ renderHistory();
 renderTutorNext();
 function escHtml(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
 var realPreview = null;
+var realSendInFlight = false;
 function renderRealWallet() {
   var w = null;
   try { w = window.LearnSatsWallet ? window.LearnSatsWallet.load() : null; } catch (e) { w = null; }
@@ -994,6 +1014,11 @@ async function refreshReal() {
   }
 }
 async function reviewRealSend() {
+  if (realSendInFlight) {
+    var busyRes = document.getElementById("realSendResult");
+    if (busyRes) { busyRes.innerHTML = '<p class="error">A testnet send is already in progress. Wait for it to finish before starting another.</p>'; }
+    return;
+  }
   var dest = document.getElementById("realSendDest").value.trim();
   var amt = document.getElementById("realSendAmount").value.trim();
   var box = document.getElementById("realSendPreview");
@@ -1003,19 +1028,24 @@ async function reviewRealSend() {
   try {
     var p = await window.LearnSatsWallet.previewSend(dest, amt);
     realPreview = p;
-    if (box) { box.innerHTML = '<p>Send <strong>' + escHtml(p.amount) + ' test sats</strong> to <span class="code-box">' + escHtml(p.dest) + '</span></p><p>Fee about ' + escHtml(p.fee) + ' test sats at ' + escHtml(String(p.feeRate)) + ' sats per vbyte. Change about ' + escHtml(p.change) + ' test sats. Total from your wallet ' + escHtml(p.total) + ' test sats.</p><button class="btn full" type="button" onclick="confirmRealSend()">Confirm and send test sats</button>'; }
+    if (box) { box.innerHTML = '<p>Send <strong>' + escHtml(p.amount) + ' test sats</strong> to <span class="code-box">' + escHtml(p.dest) + '</span></p><p>Fee about ' + escHtml(p.fee) + ' test sats at ' + escHtml(String(p.feeRate)) + ' sats per vbyte. Change about ' + escHtml(p.change) + ' test sats. Total from your wallet ' + escHtml(p.total) + ' test sats.</p><button class="btn full" type="button" id="confirmRealSendBtn" onclick="confirmRealSend()">Confirm and send test sats</button>'; }
   } catch (e) { if (box) { box.innerHTML = '<p class="error">' + escHtml(e.message || e) + '</p>'; } }
 }
 async function confirmRealSend() {
-  if (!realPreview) { return; }
+  if (!realPreview || realSendInFlight) { return; }
+  var preview = realPreview;
+  realPreview = null;
+  realSendInFlight = true;
+  var confirmBtn = document.getElementById("confirmRealSendBtn");
+  if (confirmBtn) { confirmBtn.disabled = true; }
   var res = document.getElementById("realSendResult");
   if (res) { res.innerHTML = "<p>Sending...</p>"; }
   try {
-    var r = await window.LearnSatsWallet.send(realPreview.dest, realPreview.amount);
-    realPreview = null;
+    var r = await window.LearnSatsWallet.send(preview.dest, preview.amount);
     if (res) { res.innerHTML = '<p class="success">Sent ' + escHtml(r.amount) + ' test sats. Transaction ID:</p><p><a href="https://mempool.space/signet/tx/' + escHtml(r.txid) + '" target="_blank" rel="noopener">' + escHtml(r.txid) + '</a></p><p class="small">Fee ' + escHtml(r.fee) + ' test sats. Check the balance again after the next block.</p>'; }
     refreshReal();
-  } catch (e) { if (res) { res.innerHTML = '<p class="error">Send failed: ' + escHtml(e.message || e) + '</p>'; } }
+  } catch (e) { if (res) { res.innerHTML = '<p class="error">Send failed: ' + escHtml(e.message || e) + ' Review the send again before retrying, so the fee and balance are fresh.</p>'; } }
+  realSendInFlight = false;
 }
 function checkRealInvoice() {
   var text = document.getElementById("realInvoiceText").value.trim();
